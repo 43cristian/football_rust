@@ -6,6 +6,8 @@ pub struct Pitch {
     half_length: f32,
     goal_height: f32,
     goal_half_width: f32,
+    box_width: f32,
+    half_box_length: f32,
 }
 
 impl Pitch {
@@ -15,6 +17,8 @@ impl Pitch {
             half_length: 30.0,
             goal_height: 3.0,
             goal_half_width: 3.5,
+            box_width: 16.0,
+            half_box_length: 15.0,
         }
     }
 
@@ -32,6 +36,14 @@ impl Pitch {
 
     pub fn goal_half_width(&self) -> f32 {
         self.goal_half_width
+    }
+
+    pub fn box_width(&self) -> f32 {
+        self.box_width
+    }
+
+    pub fn half_box_length(&self) -> f32 {
+        self.half_box_length
     }
 
     pub(super) fn is_out_of_bounds(&self, pos: Vec3, margin: f32) -> bool {

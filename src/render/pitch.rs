@@ -29,6 +29,7 @@ pub fn draw(canvas: &mut Canvas, camera: &Camera, pitch: &Pitch) {
     canvas.draw_line(mid_top, mid_bottom, LINE_THICKNESS, LINE_COLOR);
 
     draw_world_circle(canvas, camera, Vec2::zero(), CENTER_CIRCLE_RADIUS);
+    draw_boxes(canvas, camera, pitch);
 }
 
 fn draw_world_circle(canvas: &mut Canvas, camera: &Camera, center: Vec2, radius_m: f32) {
@@ -45,4 +46,23 @@ fn draw_world_circle(canvas: &mut Canvas, camera: &Camera, center: Vec2, radius_
         canvas.draw_line(prev, curr, LINE_THICKNESS, LINE_COLOR);
         prev = curr;
     }
+}
+
+fn draw_boxes(canvas: &mut Canvas, camera: &Camera, pitch: &Pitch) {
+    let up_right_corner = camera.project(Vec2::new(pitch.half_width() - pitch.box_width(), pitch.half_box_length()));
+    let down_right_corner = camera.project(Vec2::new(pitch.half_width() - pitch.box_width(), - pitch.half_box_length()));
+    let up_right_line = camera.project(Vec2::new(pitch.half_width(), pitch.half_box_length()));
+    let down_right_line = camera.project(Vec2::new(pitch.half_width(), - pitch.half_box_length()));
+    let up_left_corner = camera.project(Vec2::new(- pitch.half_width() + pitch.box_width(), pitch.half_box_length()));
+    let down_left_corner = camera.project(Vec2::new(- pitch.half_width() + pitch.box_width(), - pitch.half_box_length()));
+    let up_left_line = camera.project(Vec2::new(- pitch.half_width(), pitch.half_box_length()));
+    let down_left_line = camera.project(Vec2::new(- pitch.half_width(), - pitch.half_box_length()));
+
+    canvas.draw_line(up_right_corner, down_right_corner, LINE_THICKNESS, LINE_COLOR);
+    canvas.draw_line(up_right_corner, up_right_line, LINE_THICKNESS, LINE_COLOR);
+    canvas.draw_line(down_right_corner, down_right_line, LINE_THICKNESS, LINE_COLOR);
+
+    canvas.draw_line(up_left_corner, down_left_corner, LINE_THICKNESS, LINE_COLOR);
+    canvas.draw_line(up_left_corner, up_left_line, LINE_THICKNESS, LINE_COLOR);
+    canvas.draw_line(down_left_corner, down_left_line, LINE_THICKNESS, LINE_COLOR);
 }

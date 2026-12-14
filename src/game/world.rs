@@ -1,3 +1,4 @@
+use std::ptr::null;
 use super::config::PhysicsConfig;
 use super::entities::{Ball, KitColors, Pitch, Player, PlayerAppearance, Team, TeamSide};
 use super::math::{Vec2, Vec3};
@@ -27,6 +28,7 @@ pub struct World {
     charging_kick: Option<KickType>,
     charge: f32,
     anim_time: f32,
+    switchable: bool,
     home_team: Team,
     away_team: Team,
 }
@@ -56,6 +58,7 @@ impl World {
             charging_kick: None,
             charge: 0.0,
             anim_time: 0.0,
+            switchable: false,
             home_team: Team::new(
                 TeamSide::Home,
                 KitColors {
@@ -67,8 +70,8 @@ impl World {
             away_team: Team::new(
                 TeamSide::Away,
                 KitColors {
-                    jersey: [240, 240, 240],
-                    shorts: [30, 30, 35],
+                    jersey: [13, 128, 191],
+                    shorts: [0, 0, 0],
                     socks: [240, 240, 240],
                 },
             ),
@@ -108,7 +111,8 @@ impl World {
 
     pub fn update(&mut self, dt: f32, input: InputCommand) {
         if input.switch_player {
-            self.switch_to_nearest_player();
+            self.switchable = false;
+            self.switch_to_nearest_other_player();
         }
 
         self.anim_time += dt;
@@ -125,9 +129,12 @@ impl World {
         self.check_bar();
         self.check_goal();
         self.check_boundaries();
+        if self.ball.owner() != Some(self.controlled_idx) && self.switchable {
+            self.switch_to_nearest_player();
+        }
     }
 
-    fn switch_to_nearest_player(&mut self) {
+    fn switch_to_nearest_other_player(&mut self) {
         let mut best_dist = f32::MAX;
         let mut switch_to = self.controlled_idx;
 
@@ -135,6 +142,24 @@ impl World {
             if i == self.controlled_idx {
                 continue;
             }
+            let dist = self
+                .ball
+                .pos()
+                .distance(Vec3::new(player.pos().x, player.pos().y, 0.0));
+            if dist < best_dist {
+                best_dist = dist;
+                switch_to = i;
+            }
+        }
+
+        self.controlled_idx = switch_to;
+    }
+
+    fn switch_to_nearest_player(&mut self) {
+        let mut best_dist = f32::MAX;
+        let mut switch_to = self.controlled_idx;
+
+        for (i, player) in self.players.iter().enumerate() {
             let dist = self
                 .ball
                 .pos()
@@ -193,6 +218,7 @@ impl World {
                     for (i, player) in self.players.iter().enumerate() {
                         if ball_xy.distance(player.pos()) < self.config.pickup_radius {
                             self.ball.set_owner(i);
+                            self.switchable = false;
                             break;
                         }
                     }
@@ -206,15 +232,19 @@ impl World {
         match kick_type {
             KickType::Pass => {
                 self.ball.pass(dir, power, &self.config);
+                self.switchable = true;
             }
             KickType::ThroughBall => {
                 self.ball.pass(dir, power, &self.config);
+                self.switchable = true;
             }
             KickType::Shoot => {
                 self.ball.shoot(dir, power, &self.config);
+                self.switchable = true;
             }
             KickType::Cross => {
                 self.ball.cross(dir, power, &self.config);
+                self.switchable = true;
             }
         }
     }
