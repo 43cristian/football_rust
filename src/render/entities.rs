@@ -20,6 +20,64 @@ enum RenderItem {
 pub fn draw(canvas: &mut Canvas, camera: &Camera, world: &World) {
     draw_world_entities(canvas, camera, world);
     draw_goals(canvas, camera, world);
+    draw_score_bug(canvas, world);
+}
+
+fn draw_score_bug(canvas: &mut Canvas, world: &World) {
+    let text_x = 50;
+    let text_y = 30;
+    let font_size = 35.0;
+    let pad = 6;
+    let bar_w = 6;
+    let bar_h = 30;
+    let gap = 10;
+
+    let (team_min, team_max) = canvas.measure_text("OOO", font_size);
+    let team_w = team_max - team_min;
+
+    let (digit_min, digit_max) = canvas.measure_text("0", font_size);
+    let score_w = digit_max - digit_min;
+
+    let (dash_min, dash_max) = canvas.measure_text("-", font_size);
+    let dash_w = dash_max - dash_min;
+
+    let home_bar_x = text_x;
+    let home_name_x = home_bar_x + bar_w + pad;
+    let home_goals_x = home_name_x + team_w + gap;
+    let dash_x = home_goals_x + score_w + pad;
+    let away_goals_x = dash_x + dash_w + pad;
+    let away_name_x = away_goals_x + score_w + gap;
+    let away_bar_x = away_name_x + team_w + pad;
+
+    let bg_x = home_bar_x - pad;
+    let bg_y = text_y - pad;
+    let bg_w = (away_bar_x + bar_w + pad) - bg_x;
+    let bg_h = bar_h + pad * 2;
+    canvas.blend_rect(bg_x, bg_y, bg_w, bg_h, [0, 0, 0, 80]);
+
+    // Home kit
+    let [r, g, b] = world.home_team().kit().jersey();
+    canvas.draw_rect(home_bar_x, text_y, bar_w, bar_h, [r, g, b, 255]);
+
+    // Away kit
+    let [r, g, b] = world.away_team().kit().jersey();
+    canvas.draw_rect(away_bar_x, text_y, bar_w, bar_h, [r, g, b, 255]);
+
+    let draw_centered = |canvas: &mut Canvas, s: &str, slot_x: i32, slot_w: i32| {
+        let (min_x, max_x) = canvas.measure_text(s, font_size);
+        let w = max_x - min_x;
+        let x = slot_x + (slot_w - w) / 2 - min_x;
+        canvas.draw_text(s, (x, text_y), font_size, [255, 255, 255, 255]);
+    };
+
+    draw_centered(canvas, world.home_team().short_name(), home_name_x, team_w);
+    draw_centered(canvas, &world.home_team_goals().to_string(), home_goals_x, score_w);
+    draw_centered(canvas, "-", dash_x, dash_w);
+    draw_centered(canvas, &world.away_team_goals().to_string(), away_goals_x, score_w);
+    draw_centered(canvas, world.away_team().short_name(), away_name_x, team_w);
+
+    canvas.blend_rect(bg_x + bg_w + gap, bg_y, bg_w / 2 - gap, bg_h, [0, 0, 0, 80]);
+    draw_centered(canvas, "45:00", bg_x + bg_w + gap, bg_w / 2 - gap);
 }
 
 fn draw_world_entities(canvas: &mut Canvas, camera: &Camera, world: &World) {

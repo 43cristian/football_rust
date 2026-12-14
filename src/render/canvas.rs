@@ -1,4 +1,15 @@
 use crate::game::entities::{KitColors, PlayerAppearance};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont};
+use std::sync::OnceLock;
+
+fn default_font() -> &'static FontRef<'static> {
+    static FONT: OnceLock<FontRef<'static>> = OnceLock::new();
+    FONT.get_or_init(|| {
+        FontRef::try_from_slice(include_bytes!("../assets/fonts/Pluperfection.ttf"))
+            .expect("Invalid font file")
+    })
+}
+
 pub struct Canvas<'a> {
     frame: &'a mut [u8],
     width: u32,
@@ -200,6 +211,14 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    pub fn blend_rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: [u8; 4]) {
+        for dx in 0..w {
+            for dy in 0..h {
+                self.blend_pixel(x + dx, y + dy, color);
+            }
+        }
+    }
+
     pub fn draw_sprite(
         &mut self,
         sprite: &Sprite,
@@ -240,5 +259,93 @@ impl<'a> Canvas<'a> {
                 self.put_pixel(start_x + dx, start_y + dy, palette.map_color(raw));
             }
         }
+    }
+
+    pub fn draw_text(&mut self, text: &str, pos: (i32, i32), size: f32, color: [u8; 4]) {
+        let font = default_font();
+        let scale = PxScale::from(size);
+        let scaled_font = font.as_scaled(scale);
+
+        let mut cursor_x = pos.0 as f32;
+        let baseline_y = pos.1 as f32 + scaled_font.ascent();
+        let mut prev_glyph = None;
+
+        for ch in text.chars() {
+            if ch == '\n' {
+                cursor_x = pos.0 as f32;
+                continue;
+            }
+
+            let glyph_id = font.glyph_id(ch);
+            if let Some(prev) = prev_glyph {
+                cursor_x += scaled_font.kern(prev, glyph_id);
+            }
+            prev_glyph = Some(glyph_id);
+
+            let glyph = glyph_id.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline_y));
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                outlined.draw(|gx, gy, coverage| {
+                    let alpha = (coverage * (color[3] as f32 / 255.0)).clamp(0.0, 1.0);
+                    if alpha > 0.01 {
+                        let px = bounds.min.x as i32 + gx as i32;
+                        let py = bounds.min.y as i32 + gy as i32;
+                        self.blend_pixel(px, py, [color[0], color[1], color[2], (alpha * 255.0) as u8]);
+                    }
+                });
+            }
+
+            cursor_x += scaled_font.h_advance(glyph_id);
+        }
+    }
+
+    fn blend_pixel(&mut self, x: i32, y: i32, src: [u8; 4]) {
+        if x < 0 || y < 0 || x >= self.width as i32 || y >= self.height as i32 {
+            return;
+        }
+        let idx = ((y as u32 * self.width + x as u32) * 4) as usize;
+        let a = src[3] as f32 / 255.0;
+        let inv_a = 1.0 - a;
+
+        self.frame[idx] = (src[0] as f32 * a + self.frame[idx] as f32 * inv_a) as u8;
+        self.frame[idx + 1] = (src[1] as f32 * a + self.frame[idx + 1] as f32 * inv_a) as u8;
+        self.frame[idx + 2] = (src[2] as f32 * a + self.frame[idx + 2] as f32 * inv_a) as u8;
+        self.frame[idx + 3] = 255;
+    }
+
+    pub fn measure_text(&self, text: &str, size: f32) -> (i32, i32) {
+        let font = default_font();
+        let scale = PxScale::from(size);
+        let scaled_font = font.as_scaled(scale);
+
+        let mut cursor_x = 0.0;
+        let baseline_y = scaled_font.ascent();
+        let mut prev_glyph = None;
+
+        let mut min_x = f32::MAX;
+        let mut max_x = f32::MIN;
+
+        for ch in text.chars() {
+            let glyph_id = font.glyph_id(ch);
+            if let Some(prev) = prev_glyph {
+                cursor_x += scaled_font.kern(prev, glyph_id);
+            }
+            prev_glyph = Some(glyph_id);
+
+            let glyph = glyph_id.with_scale_and_position(scale, ab_glyph::point(cursor_x, baseline_y));
+            if let Some(outlined) = font.outline_glyph(glyph) {
+                let bounds = outlined.px_bounds();
+                min_x = min_x.min(bounds.min.x);
+                max_x = max_x.max(bounds.max.x);
+            }
+
+            cursor_x += scaled_font.h_advance(glyph_id);
+        }
+
+        if min_x > max_x {
+            return (0, 0);
+        }
+
+        (min_x.floor() as i32, max_x.ceil() as i32)
     }
 }

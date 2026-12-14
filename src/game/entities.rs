@@ -101,14 +101,39 @@ pub struct KitColors {
     pub socks: [u8; 3],
 }
 
+impl KitColors {
+    pub fn jersey(&self) -> [u8; 3] {
+        self.jersey
+    }
+
+    pub fn shorts(&self) -> [u8; 3] {
+        self.shorts
+    }
+
+    pub fn socks(&self) -> [u8; 3] {
+        self.socks
+    }
+}
+
 pub struct Team {
     pub side: TeamSide,
     pub kit: KitColors,
+    pub left_size: bool,
+    pub name: String,
+    pub short_name: String,
 }
 
 impl Team {
-    pub fn new(side: TeamSide, kit: KitColors) -> Self {
-        Self { side, kit }
+    pub fn new(side: TeamSide, left_size: bool, kit: KitColors, name: impl Into<String>, short_name: impl Into<String>,) -> Self {
+        Self { side, kit, left_size, name: name.into(), short_name: short_name.into() }
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub fn short_name(&self) -> &str {
+        &self.short_name
     }
 
     pub fn kit(&self) -> KitColors {

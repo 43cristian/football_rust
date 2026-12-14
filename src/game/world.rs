@@ -31,6 +31,8 @@ pub struct World {
     switchable: bool,
     home_team: Team,
     away_team: Team,
+    home_team_goals: i8,
+    away_team_goals: i8,
 }
 
 impl World {
@@ -61,20 +63,28 @@ impl World {
             switchable: false,
             home_team: Team::new(
                 TeamSide::Home,
+                false,
                 KitColors {
                     jersey: [220, 40, 40],
                     shorts: [30, 60, 180],
                     socks: [220, 40, 40],
                 },
+                "Internacional",
+                "INT"
             ),
             away_team: Team::new(
                 TeamSide::Away,
+                true,
                 KitColors {
                     jersey: [13, 128, 191],
                     shorts: [0, 0, 0],
                     socks: [240, 240, 240],
                 },
+                "Gremio",
+                "GRE"
             ),
+            home_team_goals: 0,
+            away_team_goals: 0,
         }
     }
 
@@ -101,6 +111,8 @@ impl World {
     pub fn anim_time(&self) -> f32 {
         self.anim_time
     }
+
+
 
     pub fn team_kit(&self, side: TeamSide) -> KitColors {
         match side {
@@ -251,6 +263,22 @@ impl World {
 
     fn check_goal(&mut self) -> bool {
         if self.pitch.is_goal(self.ball.pos()) {
+            if self.ball.pos().x > 0.0 && self.home_team.left_size {
+                self.home_team_goals += 1;
+            }
+
+            if self.ball.pos().x < 0.0 && self.home_team.left_size {
+                self.away_team_goals += 1;
+            }
+
+            if self.ball.pos().x > 0.0 && !self.home_team.left_size {
+                self.away_team_goals += 1;
+            }
+
+            if self.ball.pos().x < 0.0 && !self.home_team.left_size {
+                self.home_team_goals += 1;
+            }
+
             self.ball.reset();
             return true;
         }
@@ -271,5 +299,37 @@ impl World {
         if self.pitch.hit_bar(&self.ball.pos(), self.config.bar_thickness) {
             self.ball.bounce();
         }
+    }
+
+    pub fn config(&self) -> PhysicsConfig {
+        self.config
+    }
+
+    pub fn charging_kick(&self) -> Option<KickType> {
+        self.charging_kick
+    }
+
+    pub fn charge(&self) -> f32 {
+        self.charge
+    }
+
+    pub fn switchable(&self) -> bool {
+        self.switchable
+    }
+
+    pub fn home_team(&self) -> &Team {
+        &self.home_team
+    }
+
+    pub fn away_team(&self) -> &Team {
+        &self.away_team
+    }
+
+    pub fn home_team_goals(&self) -> i8 {
+        self.home_team_goals
+    }
+
+    pub fn away_team_goals(&self) -> i8 {
+        self.away_team_goals
     }
 }
