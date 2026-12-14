@@ -1,177 +1,245 @@
-use super::entities::{Ball, Pitch, Player};
+use super::config::PhysicsConfig;
+use super::entities::{Ball, KitColors, Pitch, Player, PlayerAppearance, Team, TeamSide};
 use super::math::{Vec2, Vec3};
 
-const DIR_EPSILON: f32 = 1e-6;
-const SPRINT_MULTIPLIER: f32 = 2.0;
-const PLAYER_ACCEL_RATE: f32 = 1.5;
-const PLAYER_DECEL_RATE: f32 = 4.0;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KickType {
+    Pass,
+    ThroughBall,
+    Cross,
+    Shoot,
+}
 
-const KICK_COOLDOWN_TIME: f32 = 0.25;
-const KICK_BASE_SPEED: f32 = 5.0;
-const KICK_POWER_SPEED_SCALE: f32 = 25.0;
-const KICK_BASE_VZ: f32 = 0.0;
-const KICK_POWER_VZ_SCALE: f32 = 7.0;
-
-const DRIBBLE_OFFSET: f32 = 0.6;
-const PICKUP_MAX_HEIGHT: f32 = 1.2;
-const PICKUP_RADIUS: f32 = 1.1;
-
-const GRAVITY: f32 = 9.81;
-const MIN_BOUNCE_VZ: f32 = -0.5;
-const BOUNCE_RESTITUTION: f32 = 0.75;
-const GRASS_FRICTION: f32 = 1.8;
-const MIN_BALL_VEL: f32 = 0.02;
-const OUT_ERROR: f32 = 10.0;
+#[derive(Debug, Clone, Copy)]
+pub struct InputCommand {
+    pub move_dir: Vec2,
+    pub sprint: bool,
+    pub active_kick: Option<KickType>,
+    pub switch_player: bool,
+}
 
 pub struct World {
-    pub pitch: Pitch,
-    pub players: Vec<Player>,
-    pub controlled_idx: usize,
-    pub ball: Ball,
+    pitch: Pitch,
+    players: Vec<Player>,
+    controlled_idx: usize,
+    ball: Ball,
+    config: PhysicsConfig,
+    charging_kick: Option<KickType>,
+    charge: f32,
+    anim_time: f32,
+    home_team: Team,
+    away_team: Team,
 }
 
 impl World {
-    pub fn new(pitch: Pitch, players: Vec<Player>, controlled_idx: usize, ball: Ball) -> Self {
-        World { pitch, players, controlled_idx, ball }
-    }
-
-    pub fn standard() -> Self {
-        World {
+    pub fn standard(config: PhysicsConfig) -> Self {
+        Self {
             pitch: Pitch::standard(),
             players: vec![
-                Player::standard(),
-                Player {
-                    pos: Vec2 { x: 5.0, y: 0.0 },
-                    vel: Vec2::zero(),
-                    facing: Vec2::new(-1.0, 0.0),
-                    max_speed: 10.0,
-                },
-                Player::standard(),
-                Player::standard(),
-                Player::standard(),
-                Player::standard(),
+                Player::standard(TeamSide::Home),
+                Player::new(
+                    Vec2::new(40.0, 5.0),
+                    Vec2::zero(),
+                    Vec2::new(-1.0, 0.0),
+                    10.0,
+                    TeamSide::Away,
+                    PlayerAppearance::deep_dark()
+                ),
+                Player::standard(TeamSide::Home),
+                Player::standard(TeamSide::Home),
+                Player::standard(TeamSide::Away),
+                Player::standard(TeamSide::Away),
             ],
             controlled_idx: 0,
             ball: Ball::standard(),
+            config,
+            charging_kick: None,
+            charge: 0.0,
+            anim_time: 0.0,
+            home_team: Team::new(
+                TeamSide::Home,
+                KitColors {
+                    jersey: [220, 40, 40],
+                    shorts: [30, 60, 180],
+                    socks: [220, 40, 40],
+                },
+            ),
+            away_team: Team::new(
+                TeamSide::Away,
+                KitColors {
+                    jersey: [240, 240, 240],
+                    shorts: [30, 30, 35],
+                    socks: [240, 240, 240],
+                },
+            ),
         }
     }
 
-    pub fn update(&mut self, dt: f32, input: PlayerInput) {
-        if input.switch_player {
-            let mut max_distance = 1e9;
-            let mut switch_to = 1;
-            let mut distance = 1e9;
-            for (i, player) in self.players.iter_mut().enumerate() {
-                distance = self.ball.pos.distance(Vec3::new(player.pos.x, player.pos.y, 0.0));
-                if distance < max_distance && i != self.controlled_idx {
-                    max_distance = distance;
-                    switch_to = i;
-                }
-            }
+    pub fn pitch(&self) -> &Pitch {
+        &self.pitch
+    }
 
-            self.controlled_idx = switch_to;
+    pub fn players(&self) -> &[Player] {
+        &self.players
+    }
+
+    pub fn ball(&self) -> &Ball {
+        &self.ball
+    }
+
+    pub fn controlled_idx(&self) -> usize {
+        self.controlled_idx
+    }
+
+    pub fn charge_ratio(&self) -> f32 {
+        self.charge
+    }
+
+    pub fn anim_time(&self) -> f32 {
+        self.anim_time
+    }
+
+    pub fn team_kit(&self, side: TeamSide) -> KitColors {
+        match side {
+            TeamSide::Home => self.home_team.kit(),
+            TeamSide::Away => self.away_team.kit(),
         }
+    }
+
+    pub fn update(&mut self, dt: f32, input: InputCommand) {
+        if input.switch_player {
+            self.switch_to_nearest_player();
+        }
+
+        self.anim_time += dt;
+        self.update_players(dt, &input);
+        self.ball.tick_cooldown(dt);
+
+        if let Some((kick_type, power)) = self.update_charge(dt, input.active_kick) {
+            if self.ball.owner() == Some(self.controlled_idx) {
+                self.execute_kick(kick_type, power);
+            }
+        }
+
+        self.update_ball(dt);
+        self.check_bar();
+        self.check_goal();
+        self.check_boundaries();
+    }
+
+    fn switch_to_nearest_player(&mut self) {
+        let mut best_dist = f32::MAX;
+        let mut switch_to = self.controlled_idx;
+
+        for (i, player) in self.players.iter().enumerate() {
+            if i == self.controlled_idx {
+                continue;
+            }
+            let dist = self
+                .ball
+                .pos()
+                .distance(Vec3::new(player.pos().x, player.pos().y, 0.0));
+            if dist < best_dist {
+                best_dist = dist;
+                switch_to = i;
+            }
+        }
+
+        self.controlled_idx = switch_to;
+    }
+
+    fn update_players(&mut self, dt: f32, input: &InputCommand) {
+        let has_input = input.move_dir.length_squared() > self.config.dir_epsilon;
 
         for (i, player) in self.players.iter_mut().enumerate() {
-            let is_moving = i == self.controlled_idx && input.move_dir.length_squared() > DIR_EPSILON;
-
-            let target_vel = if i == self.controlled_idx && input.move_dir.length_squared() > DIR_EPSILON {
-                let speed = if input.sprint {
-                    player.max_speed * SPRINT_MULTIPLIER
-                } else {
-                    player.max_speed
-                };
-                let dir = input.move_dir.normalize();
-                player.facing = dir;
-                dir.scale(speed)
+            let move_dir = if i == self.controlled_idx && has_input {
+                Some(input.move_dir)
             } else {
-                Vec2::zero()
+                None
             };
-
-            let rate = if is_moving { PLAYER_ACCEL_RATE } else { PLAYER_DECEL_RATE };
-            let accel = (rate * dt).min(1.0);
-            player.vel = player.vel.lerp(target_vel, accel);
-            player.pos = player.pos.add(player.vel.scale(dt));
+            player.step_movement(dt, move_dir, input.sprint, &self.config);
         }
+    }
 
-        self.ball.kick_cooldown = (self.ball.kick_cooldown - dt).max(0.0);
-
-        if self.ball.owner == Some(self.controlled_idx) && input.kick_pressed {
-            self.ball.owner = None;
-            self.ball.kick_cooldown = KICK_COOLDOWN_TIME;
-
-            let dir = self.players[self.controlled_idx].facing;
-            let speed = KICK_BASE_SPEED + input.kick_power * KICK_POWER_SPEED_SCALE;
-            let vz = KICK_BASE_VZ + input.kick_power * KICK_POWER_VZ_SCALE;
-
-            self.ball.vel = Vec3::new(dir.x * speed, dir.y * speed, vz);
+    fn update_charge(&mut self, dt: f32, active_kick: Option<KickType>) -> Option<(KickType, f32)> {
+        if let Some(kick_type) = active_kick {
+            if self.charging_kick.is_none() {
+                self.charging_kick = Some(kick_type);
+                self.charge = 0.0;
+            }
+            self.charge = (self.charge + dt * self.config.charge_rate).min(1.0);
+            None
+        } else if let Some(kick_type) = self.charging_kick.take() {
+            let power = self.charge;
+            self.charge = 0.0;
+            Some((kick_type, power))
+        } else {
+            None
         }
+    }
 
-        match self.ball.owner {
+    fn update_ball(&mut self, dt: f32) {
+        match self.ball.owner() {
             Some(idx) => {
-                let p = &self.players[idx];
-                let ball_xy = p.pos.add(p.facing.scale(DRIBBLE_OFFSET));
-                self.ball.pos = Vec3::new(ball_xy.x, ball_xy.y, 0.0);
-                self.ball.vel = Vec3::zero();
-
+                self.ball
+                    .follow_owner(&self.players[idx], self.config.dribble_offset);
                 self.controlled_idx = idx;
             }
-
             None => {
-                self.ball.pos = self.ball.pos.add(self.ball.vel.scale(dt));
-                self.ball.vel.z -= GRAVITY * dt;
+                self.ball.step_physics(dt, &self.config);
 
-                if self.ball.pos.z <= 0.0 {
-                    self.ball.pos.z = 0.0;
-
-                    if self.ball.vel.z <= MIN_BOUNCE_VZ {
-                        self.ball.vel.z = -self.ball.vel.z * BOUNCE_RESTITUTION;
-                        self.ball.vel.x *= 0.8;
-                        self.ball.vel.y *= 0.8;
-                    } else {
-                        self.ball.vel.z = 0.0;
-                    }
-
-                    if self.ball.vel.x.abs() <= MIN_BALL_VEL && self.ball.vel.y.abs() <= MIN_BALL_VEL && self.ball.vel.z == 0.0 {
-                        self.ball.vel.x = 0.0;
-                        self.ball.vel.y = 0.0;
-                    } else {
-                        let friction = (1.0 - GRASS_FRICTION * dt).max(0.0);
-                        self.ball.vel.x *= friction;
-                        self.ball.vel.y *= friction;
-                    }
-                }
-
-                if self.ball.kick_cooldown <= 0.0 && self.ball.pos.z <= PICKUP_MAX_HEIGHT {
-                    for (i, p) in self.players.iter().enumerate() {
-                        if Vec2::new(self.ball.pos.x, self.ball.pos.y).distance(p.pos) < PICKUP_RADIUS {
-                            self.ball.owner = Some(i);
+                if self.ball.can_be_picked_up(self.config.pickup_max_height) {
+                    let ball_xy = Vec2::new(self.ball.pos().x, self.ball.pos().y);
+                    for (i, player) in self.players.iter().enumerate() {
+                        if ball_xy.distance(player.pos()) < self.config.pickup_radius {
+                            self.ball.set_owner(i);
                             break;
                         }
                     }
                 }
             }
         }
+    }
 
-        if self.ball.pos.x.abs() > self.pitch.half_width + OUT_ERROR || self.ball.pos.y.abs() > self.pitch.half_length + OUT_ERROR {
-            self.ball.owner = None;
-            self.ball.pos = Vec3::zero();
-            self.ball.vel = Vec3::zero();
+    fn execute_kick(&mut self, kick_type: KickType, power: f32) {
+        let dir = self.players[self.controlled_idx].facing();
+        match kick_type {
+            KickType::Pass => {
+                self.ball.pass(dir, power, &self.config);
+            }
+            KickType::ThroughBall => {
+                self.ball.pass(dir, power, &self.config);
+            }
+            KickType::Shoot => {
+                self.ball.shoot(dir, power, &self.config);
+            }
+            KickType::Cross => {
+                self.ball.cross(dir, power, &self.config);
+            }
         }
     }
-}
 
-#[derive(Debug, Clone, Copy)]
-pub struct PlayerInput {
-    pub move_dir: Vec2,
-    pub sprint: bool,
-    pub kick_pressed: bool,
-    pub kick_power: f32,
-    pub switch_player: bool,
-}
+    fn check_goal(&mut self) -> bool {
+        if self.pitch.is_goal(self.ball.pos()) {
+            self.ball.reset();
+            return true;
+        }
+        false
+    }
 
-impl PlayerInput {
-    pub fn new(move_dir: Vec2, sprint: bool, kick_pressed: bool, kick_power: f32, switch_player: bool) -> Self {
-        PlayerInput { move_dir, sprint, kick_pressed, kick_power, switch_player }
+    fn check_boundaries(&mut self) {
+        if self.pitch.is_out_throw_in(&self.ball.pos(), 5.0) {
+            self.ball.throw_in(&self.pitch);
+        }
+
+        if self.pitch.is_out_goal_kick(&self.ball.pos(), 5.0) {
+            self.ball.goal_kick(&self.pitch);
+        }
+    }
+
+    fn check_bar(&mut self) {
+        if self.pitch.hit_bar(&self.ball.pos(), self.config.bar_thickness) {
+            self.ball.bounce();
+        }
     }
 }
